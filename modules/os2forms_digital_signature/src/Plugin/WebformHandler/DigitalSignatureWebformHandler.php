@@ -227,8 +227,6 @@ class DigitalSignatureWebformHandler extends WebformHandlerBase {
 
     $attachment = $this->signingDocumentResolver->loadAttachment($webform_submission);
 
-    file_put_contents('/app/jekua.pdf', $attachment['filecontent']);
-
     if (!$attachment) {
       $this->logger->error('Attachment cannot be created webform: %webform, webform_submission: %webform_submission',
         [
