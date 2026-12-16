@@ -3,8 +3,6 @@
 namespace Drupal\os2forms_digital_post\Helper;
 
 use DigitalPost\MeMo\AdditionalDocument;
-use Drupal\Component\Plugin\Exception\PluginNotFoundException;
-use Drupal\Core\Entity\EntityStorageException;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
