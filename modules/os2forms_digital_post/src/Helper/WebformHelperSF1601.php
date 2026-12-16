@@ -3,12 +3,15 @@
 namespace Drupal\os2forms_digital_post\Helper;
 
 use DigitalPost\MeMo\AdditionalDocument;
+use Drupal\Component\Plugin\Exception\PluginNotFoundException;
+use Drupal\Core\Entity\EntityStorageException;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\advancedqueue\Entity\QueueInterface;
 use Drupal\advancedqueue\Job;
 use Drupal\advancedqueue\JobResult;
+use Drupal\os2forms_digital_post\EventSubscriber\Os2formsDigitalPostSubscriber;
 use Drupal\os2forms_digital_post\Exception\InvalidRecipientIdentifierElementException;
 use Drupal\os2forms_digital_post\Exception\RuntimeException;
 use Drupal\os2forms_digital_post\Exception\SubmissionNotFoundException;
@@ -63,9 +66,105 @@ final class WebformHelperSF1601 implements LoggerInterface {
     #[Autowire(service: 'logger.channel.os2forms_digital_post_submission')]
     private readonly LoggerChannelInterface $submissionLogger,
     private readonly DigitalPostHelper $digitalPostHelper,
+    private readonly Os2formsDigitalPostSubscriber $digitalPostSubscriber,
   ) {
     $this->webformSubmissionStorage = $entityTypeManager->getStorage('webform_submission');
     $this->queueStorage = $entityTypeManager->getStorage('advancedqueue_queue');
+  }
+
+  /**
+   * @param WebformSubmissionInterface $submission
+   * @param string $handlerId
+   * @return void
+   */
+  public function setContext(WebformSubmissionInterface $submission, string $handlerId)
+  {
+    $submissionData = $submission->getData();
+
+    $lookupResult = NULL;
+    $senderAddress = '';
+
+    try {
+      $handlerSettings = $submission->getWebform()->getHandler($handlerId)->getSettings();
+      $senderAddress = $handlerSettings[WebformHandlerSF1601::MEMO_MESSAGE][WebformHandlerSF1601::SENDER_ADDRESS] ?? '';
+      [, , $lookupResult] = $this->fetchRecipient($handlerSettings, $submissionData);
+
+    } catch (
+        \Exception $e
+    ) {
+        // What to do here?
+    }
+
+    $this->digitalPostSubscriber->setDigitalPostContext($submission, $lookupResult, $senderAddress);
+  }
+
+  public function fetchRecipient(array $handlerSettings, array $submissionData) {
+      $handlerMessageSettings = $handlerSettings[WebformHandlerSF1601::MEMO_MESSAGE];
+      $recipientIdentifierKey = $handlerMessageSettings[WebformHandlerSF1601::RECIPIENT_ELEMENT] ?? NULL;
+      if (NULL === $recipientIdentifierKey) {
+          $message = 'Recipient identifier element (key: @element_key) not found in handler settings';
+          $context = [
+              '@element_key' => WebformHandlerSF1601::RECIPIENT_ELEMENT,
+          ];
+
+          $this->error($message, $context);
+          throw new InvalidRecipientIdentifierElementException(str_replace(array_keys($context), array_values($context),
+              $message));
+      }
+
+      $recipientIdentifier = $submissionData[$recipientIdentifierKey] ?? NULL;
+
+      // Fix if os2forms_person_lookup (cpr & name validation) element is used.
+      if (is_array($recipientIdentifier)) {
+          // Example:
+          // [
+          // 'cpr_number' => 1234567890,
+          // 'name' => Eksempel Eksempelsen,
+          // ].
+          $recipientIdentifier = $recipientIdentifier['cpr_number'] ?? NULL;
+      }
+
+      if (NULL === $recipientIdentifier) {
+          $message = 'Recipient identifier element (key: @element_key) not found in submission';
+          $context = [
+              '@element_key' => $recipientIdentifierKey,
+          ];
+
+          $this->error($message, $context);
+          throw new InvalidRecipientIdentifierElementException(str_replace(array_keys($context), array_values($context),
+              $message));
+      }
+
+      // Remove all non-digits from recipient identifier.
+      $recipientIdentifier = preg_replace('/[^\d]+/', '', $recipientIdentifier);
+
+      /** @var \Drupal\os2web_datalookup\LookupResult\CprLookupResult|\Drupal\os2web_datalookup\LookupResult\CompanyLookupResult|null $lookupResult */
+      $lookupResult = NULL;
+
+      if (preg_match('/^\d{8}$/', $recipientIdentifier)) {
+          $instance = $this->dataLookupManager->createDefaultInstanceByGroup('cvr_lookup');
+          if (!($instance instanceof DataLookupCompanyInterface)) {
+              throw new RuntimeException('Cannot get CVR data lookup instance');
+          }
+          $lookupResult = $instance->lookup($recipientIdentifier);
+          if (!$lookupResult->isSuccessful()) {
+              throw new RuntimeException('Cannot validate recipient CVR');
+          }
+          $recipientIdentifierType = 'CVR';
+      }
+      else {
+          $instance = $this->dataLookupManager->createDefaultInstanceByGroup('cpr_lookup');
+          if (!($instance instanceof DataLookupCprInterface)) {
+              throw new RuntimeException('Cannot get CPR data lookup instance');
+          }
+          $lookupResult = $instance->lookup($recipientIdentifier);
+          if (!$lookupResult->isSuccessful()) {
+              throw new RuntimeException('Cannot validate recipient CPR');
+          }
+          $recipientIdentifierType = 'CPR';
+      }
+
+      return [$recipientIdentifier, $recipientIdentifierType, $lookupResult];
   }
 
   /**
@@ -88,72 +187,11 @@ final class WebformHelperSF1601 implements LoggerInterface {
   public function sendDigitalPost(WebformSubmissionInterface $submission, array $handlerSettings, array $submissionData = []): array {
     $submissionData = $submissionData + $submission->getData();
 
-    $handlerMessageSettings = $handlerSettings[WebformHandlerSF1601::MEMO_MESSAGE];
-    $recipientIdentifierKey = $handlerMessageSettings[WebformHandlerSF1601::RECIPIENT_ELEMENT] ?? NULL;
-    if (NULL === $recipientIdentifierKey) {
-      $message = 'Recipient identifier element (key: @element_key) not found in handler settings';
-      $context = [
-        '@element_key' => WebformHandlerSF1601::RECIPIENT_ELEMENT,
-      ];
-
-      $this->error($message, $context);
-      throw new InvalidRecipientIdentifierElementException(str_replace(array_keys($context), array_values($context),
-        $message));
-    }
-
-    $recipientIdentifier = $submissionData[$recipientIdentifierKey] ?? NULL;
-
-    // Fix if os2forms_person_lookup (cpr & name validation) element is used.
-    if (is_array($recipientIdentifier)) {
-      // Example:
-      // [
-      // 'cpr_number' => 1234567890,
-      // 'name' => Eksempel Eksempelsen,
-      // ].
-      $recipientIdentifier = $recipientIdentifier['cpr_number'] ?? NULL;
-    }
-
-    if (NULL === $recipientIdentifier) {
-      $message = 'Recipient identifier element (key: @element_key) not found in submission';
-      $context = [
-        '@element_key' => $recipientIdentifierKey,
-      ];
-
-      $this->error($message, $context);
-      throw new InvalidRecipientIdentifierElementException(str_replace(array_keys($context), array_values($context),
-        $message));
-    }
-
-    // Remove all non-digits from recipient identifier.
-    $recipientIdentifier = preg_replace('/[^\d]+/', '', $recipientIdentifier);
-
-    /** @var \Drupal\os2web_datalookup\LookupResult\CprLookupResult|\Drupal\os2web_datalookup\LookupResult\CompanyLookupResult|null $lookupResult */
-    $lookupResult = NULL;
-
-    if (preg_match('/^\d{8}$/', $recipientIdentifier)) {
-      $instance = $this->dataLookupManager->createDefaultInstanceByGroup('cvr_lookup');
-      if (!($instance instanceof DataLookupCompanyInterface)) {
-        throw new RuntimeException('Cannot get CVR data lookup instance');
-      }
-      $lookupResult = $instance->lookup($recipientIdentifier);
-      if (!$lookupResult->isSuccessful()) {
-        throw new RuntimeException('Cannot validate recipient CVR');
-      }
-      $recipientIdentifierType = 'CVR';
-    }
-    else {
-      $instance = $this->dataLookupManager->createDefaultInstanceByGroup('cpr_lookup');
-      if (!($instance instanceof DataLookupCprInterface)) {
-        throw new RuntimeException('Cannot get CPR data lookup instance');
-      }
-      $lookupResult = $instance->lookup($recipientIdentifier);
-      if (!$lookupResult->isSuccessful()) {
-        throw new RuntimeException('Cannot validate recipient CPR');
-      }
-      $recipientIdentifierType = 'CPR';
-    }
+    [$recipientIdentifier, $recipientIdentifierType, $lookupResult] = $this->fetchRecipient($handlerSettings, $submissionData);
 
     $senderSettings = $this->settings->getSender();
+
+    $handlerMessageSettings = $handlerSettings[WebformHandlerSF1601::MEMO_MESSAGE];
     $messageOptions = [
       self::RECIPIENT_IDENTIFIER_TYPE => $recipientIdentifierType,
       self::RECIPIENT_IDENTIFIER => $recipientIdentifier,
