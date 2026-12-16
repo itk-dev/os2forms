@@ -84,11 +84,10 @@ final class WebformHelperSF1601 implements LoggerInterface {
       $senderAddress = $handlerSettings[WebformHandlerSF1601::MEMO_MESSAGE][WebformHandlerSF1601::SENDER_ADDRESS] ?? '';
       [, , $lookupResult] = $this->fetchRecipient($handlerSettings, $submissionData);
 
-    }
-    catch (
-        \Exception $e
-    ) {
-      // What to do here?
+    } catch (\Exception $e) {
+        // This is run when user submits a webform. We don't want lookup error
+        // to stop submission. Any lookup errors will be triggered later and
+        // handled appropriately.
     }
 
     $this->digitalPostSubscriber->setDigitalPostContext($submission, $lookupResult, $senderAddress);
@@ -97,7 +96,7 @@ final class WebformHelperSF1601 implements LoggerInterface {
   /**
    * Fetch recipient data.
    */
-  public function fetchRecipient(array $handlerSettings, array $submissionData) {
+  private function fetchRecipient(array $handlerSettings, array $submissionData) {
     $handlerMessageSettings = $handlerSettings[WebformHandlerSF1601::MEMO_MESSAGE];
     $recipientIdentifierKey = $handlerMessageSettings[WebformHandlerSF1601::RECIPIENT_ELEMENT] ?? NULL;
     if (NULL === $recipientIdentifierKey) {
