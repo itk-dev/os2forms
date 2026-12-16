@@ -42,44 +42,43 @@ final class Os2formsDigitalPostSubscriber implements EventSubscriberInterface {
           $recipientAddressHtml = '';
 
           if (NULL != $lookupResult) {
-              // Combine address parts.
-              $streetAddress = $lookupResult->getStreet();
+            // Combine address parts.
+            $streetAddress = $lookupResult->getStreet();
 
-              if ($lookupResult->getHouseNr()) {
-                  $streetAddress .= ' ' . $lookupResult->getHouseNr();
-              }
+            if ($lookupResult->getHouseNr()) {
+              $streetAddress .= ' ' . $lookupResult->getHouseNr();
+            }
 
-              $extendedAddress = '';
+            $extendedAddress = '';
 
-              if ($lookupResult->getFloor()) {
-                  // Add a comma to align with danish address specifications.
-                  $streetAddress .= ',';
-                  $extendedAddress = $lookupResult->getFloor();
-              }
-              if ($lookupResult->getApartmentNr()) {
-                  $extendedAddress .= ' ' . $lookupResult->getApartmentNr();
-              }
+            if ($lookupResult->getFloor()) {
+              // Add a comma to align with danish address specifications.
+              $streetAddress .= ',';
+              $extendedAddress = $lookupResult->getFloor();
+            }
+            if ($lookupResult->getApartmentNr()) {
+              $extendedAddress .= ' ' . $lookupResult->getApartmentNr();
+            }
 
-              $recipientAddressHtml .= '<div class="h-card">';
-              $recipientAddressHtml .= '<div class="p-name">' . htmlspecialchars($lookupResult->getName()) . '</div>';
-              if ($lookupResult instanceof CprLookupResult && $lookupResult->getCoName()) {
-                  $recipientAddressHtml .= '<div class="p-name p-co-name">c/o ' . htmlspecialchars($lookupResult->getCoName()) . '</div>';
-              }
-              $recipientAddressHtml .= '<div>';
-              $recipientAddressHtml .= '<span class="p-street-address">' . htmlspecialchars($streetAddress) . '</span>';
-              if (!empty($extendedAddress)) {
-                  $recipientAddressHtml .= ' <span class="p-extended-address">' . htmlspecialchars($extendedAddress) . '</span>';
-              }
-              $recipientAddressHtml .= '</div>';
-              $recipientAddressHtml .= '<div>';
-              $recipientAddressHtml .= '<span class="p-postal-code">' . htmlspecialchars($lookupResult->getPostalCode()) . '</span>';
-              $recipientAddressHtml .= ' <span class="p-locality">' . htmlspecialchars($lookupResult->getCity()) . '</span>';
-              $recipientAddressHtml .= '</div>';
-              $recipientAddressHtml .= '</div>';
+            $recipientAddressHtml .= '<div class="h-card">';
+            $recipientAddressHtml .= '<div class="p-name">' . htmlspecialchars($lookupResult->getName()) . '</div>';
+            if ($lookupResult instanceof CprLookupResult && $lookupResult->getCoName()) {
+              $recipientAddressHtml .= '<div class="p-name p-co-name">c/o ' . htmlspecialchars($lookupResult->getCoName()) . '</div>';
+            }
+            $recipientAddressHtml .= '<div>';
+            $recipientAddressHtml .= '<span class="p-street-address">' . htmlspecialchars($streetAddress) . '</span>';
+            if (!empty($extendedAddress)) {
+              $recipientAddressHtml .= ' <span class="p-extended-address">' . htmlspecialchars($extendedAddress) . '</span>';
+            }
+            $recipientAddressHtml .= '</div>';
+            $recipientAddressHtml .= '<div>';
+            $recipientAddressHtml .= '<span class="p-postal-code">' . htmlspecialchars($lookupResult->getPostalCode()) . '</span>';
+            $recipientAddressHtml .= ' <span class="p-locality">' . htmlspecialchars($lookupResult->getCity()) . '</span>';
+            $recipientAddressHtml .= '</div>';
+            $recipientAddressHtml .= '</div>';
 
           }
           // Generate address HTML.
-
           $addressHtml = '<div id="envelope-window-digital-post">';
           if (!empty($senderAddress)) {
             $addressHtml .= '<div id="sender-address-digital-post">' . htmlspecialchars($senderAddress) . '</div>';
